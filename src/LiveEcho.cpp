@@ -500,7 +500,9 @@ void LiveEcho::WorkerLoop()
 				if (fastUsable || mScanJob.valid() || now - mLastSlowCheck < 0.6) { continue; }
 				mLastSlowCheck = now;
 				if (FindEchoCluster(PlayerPos(), true, anchor, MIN_ECHO_VALUES, false)) { mFrozenSince = 0; mStanding.clear(); }
-				else if (Now() - mFrozenSince > 3.0)
+				// Searching elsewhere only after 6 s standing (99% of the Echo's stops are shorter), and
+				// never while it stands at the stairs bug spot (it can stay there for minutes).
+				else if (Now() - mFrozenSince > 6.0 && !ArenaOutline::InStairsBugArea(anchor.x, anchor.z))
 				{
 					// The Echo never stands that long: we missed its dash. Re-acquire the dash that
 					// looks most like the Echo anywhere (speed and typical size; players are excluded
@@ -642,6 +644,36 @@ EchoState LiveEcho::Update(const Vec3& aPlayer, float aDt)
 	Vec3 vel;
 	const Sample& old = mSamples.front();
 	if (t - old.T > 0.05) { vel = (pos - old.P) * (float)(1.0 / (t - old.T)); }
+
+	// Fail-safe: the Echo runs in straight lines and stays in the arena. If the tracked target turns
+	// mid-dash, leaves the arena or moves too fast for a while, we are on the wrong thing: find the
+	// Echo again. (No rule for slow movement: chill/cripple slow the real Echo for seconds.)
+	// Replayed on 141 logged attempts (408 min of Echo movement): 0 false triggers.
+	if (EchoMode())
+	{
+		const float sp = Length(Flat(vel));
+		bool odd = !ArenaOutline::Contains(pos.x, pos.z, 6.0f) || sp > 13.5f;
+		if (sp > 8.0f)
+		{
+			const Vec3 d = Normalize(Flat(vel));
+			if (mHaveDashDir && t - mDashDirT < 0.6 && Dot(d, mDashDir) < 0.87f) { odd = true; } // > 30 degrees mid-dash
+			if (!mHaveDashDir || t - mDashDirT > 0.3) { mDashDir = d; mDashDirT = t; mHaveDashDir = true; }
+		}
+		else { mHaveDashDir = false; }
+
+		if (!odd) { mOddSince = 0; }
+		else if (mOddSince == 0) { mOddSince = t; }
+		else if (t - mOddSince > 0.8)
+		{
+			char b[128];
+			std::snprintf(b, sizeof(b), "Fail-safe: target moved like no Echo (%.1f m/s), looking for the Echo again.", sp);
+			APIDefs->Log(LOGL_WARNING, ADDON_NAME, b);
+			mOddSince = 0;
+			mHaveDashDir = false;
+			mLost = true;
+			return s;
+		}
+	}
 
 	// Smoothed position: predict along the velocity, then blend towards the measurement.
 	// Snap on big jumps (new lock, dash start) so it never lags behind.

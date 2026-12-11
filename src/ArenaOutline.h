@@ -22,6 +22,13 @@ namespace ArenaOutline
 	constexpr float TELEPORT_X = 437.6f;
 	constexpr float TELEPORT_Z = 16.2f;
 
+	/// The spot by the entrance stairs where players can bug the Echo: it then stands still for as
+	/// long as it stays bugged (up to 201 s in the logs; everywhere else 99% of stops are < 5.5 s).
+	inline bool InStairsBugArea(float aX, float aZ)
+	{
+		return aX > 348.0f && aX < 360.0f && aZ > 8.0f && aZ < 37.0f;
+	}
+
 	/// True if a dash at aPos heading aDir came out of (aX, aZ): the point lies behind it, close to
 	/// its line, and not further back than aMaxBack metres.
 	inline bool CameFrom(const Vec3& aPos, const Vec3& aDir, float aX, float aZ, float aMaxBack)

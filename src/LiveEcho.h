@@ -104,6 +104,11 @@ private:
 	bool                     mHaveLastPos = false;
 	Vec3                     mSmooth;
 	bool                     mHaveSmooth = false;
+	// Fail-safe: the Echo only stands still or runs straight at ~10 m/s.
+	double                   mOddSince = 0;
+	Vec3                     mDashDir;
+	double                   mDashDirT = 0;
+	bool                     mHaveDashDir = false;
 	std::vector<Sample>      mFit;                // positions of the current dash (straight-line fit)
 	double                   mStillSince = 0;
 	const char*              mStatus = "Waiting for the Echo.";
