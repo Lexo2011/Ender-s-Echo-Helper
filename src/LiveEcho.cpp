@@ -324,8 +324,10 @@ bool LiveEcho::FindEchoCluster(const Vec3& aPlayer, bool aHaveAnchor, const Vec3
 		// Correction: only something clearly elsewhere (not the Echo we follow, measured a moment
 		// later) and not near the player or camera.
 		if (aAwayFromAnchor && (FlatDistance(cl.Center(), aAnchor) < 12.0f || FlatDistance(cl.Center(), aPlayer) < 8.0f)) { continue; }
-		// The next dash starts where the Echo stood (detected within ~0.5 s, so a few metres on).
-		if (aHaveAnchor && !aAwayFromAnchor && FlatDistance(cl.Origin(), aAnchor) > 8.0f) { continue; }
+		// The next dash starts where the Echo stood (detected within ~0.5 s, so a few metres on),
+		// or out of the soul-split teleport point (the Echo can be teleported at any moment).
+		const bool fromTeleport = ArenaOutline::CameFrom(cl.Center(), cl.Dir(), ArenaOutline::TELEPORT_X, ArenaOutline::TELEPORT_Z, 40.0f);
+		if (aHaveAnchor && !aAwayFromAnchor && FlatDistance(cl.Origin(), aAnchor) > 8.0f && !fromTeleport) { continue; }
 		if (!aHaveAnchor && FlatDistance(cl.Center(), aPlayer) < 12.0f) { continue; }
 		// The very first dash starts at the Echo's spawn (identical in every attempt): its line must
 		// run back through the spawn point. Rules out adds and messengers at the start.
@@ -343,10 +345,19 @@ bool LiveEcho::FindEchoCluster(const Vec3& aPlayer, bool aHaveAnchor, const Vec3
 	if (ok.empty()) { return false; }
 	// Ranking. Next dash: the one starting closest to where the Echo stood (continuity beats size).
 	// Otherwise: closest to the Echo's speed and typical size (a player's group is much bigger).
+	// Dashes coming out of the spawn or the soul-split teleport point are almost certainly the Echo.
+	auto fromKnownPoint = [&](const Cluster& c) {
+		return ArenaOutline::CameFrom(c.Center(), c.Dir(), ArenaOutline::TELEPORT_X, ArenaOutline::TELEPORT_Z, 40.0f) ||
+		       ArenaOutline::CameFrom(c.Center(), c.Dir(), ArenaOutline::SPAWN_X, ArenaOutline::SPAWN_Z, 40.0f);
+	};
 	auto score = [&](const Cluster& c) {
-		if (aHaveAnchor && !aAwayFromAnchor) { return FlatDistance(c.Origin(), aAnchor); }
+		if (aHaveAnchor && !aAwayFromAnchor)
+		{
+			const float d = FlatDistance(c.Origin(), aAnchor);
+			return d <= 8.0f ? d : 9.0f; // out of the teleport point: after any dash from the anchor
+		}
 		const float sizeOff = std::fabs(std::log((float)c.Members.size() / (float)TYPICAL_ECHO_VALUES));
-		return std::fabs(c.Speed() - 10.2f) * 2.0f + sizeOff;
+		return std::fabs(c.Speed() - 10.2f) * 2.0f + sizeOff - (fromKnownPoint(c) ? 5.0f : 0.0f);
 	};
 	std::sort(ok.begin(), ok.end(), [&](const Cluster& a, const Cluster& b) { return score(a) < score(b); });
 
@@ -485,7 +496,7 @@ void LiveEcho::WorkerLoop()
 
 				// Slow path (backup): search all values for a dash starting here. Only when the fast
 				// path has nothing to watch, or the Echo has been standing unusually long.
-				const bool fastUsable = mStanding.size() >= 3 && now - mFrozenSince < 2.5;
+				const bool fastUsable = mStanding.size() >= 3 && now - mFrozenSince < 1.0;
 				if (fastUsable || mScanJob.valid() || now - mLastSlowCheck < 0.6) { continue; }
 				mLastSlowCheck = now;
 				if (FindEchoCluster(PlayerPos(), true, anchor, MIN_ECHO_VALUES, false)) { mFrozenSince = 0; mStanding.clear(); }
@@ -547,13 +558,25 @@ EchoState LiveEcho::Update(const Vec3& aPlayer, float aDt)
 		std::vector<Vec3> ps;
 		std::vector<Cand> keep;
 		for (auto& c : cluster) { Vec3 p; if (ReadCand(c.Addr, c.Enc, p) && FlatDistance(p, aPlayer) < 200.0f) { ps.push_back(p); keep.push_back(c); } }
-		// Memory reused for something else after the dash: the Echo can't move 15 m in one frame.
+		// The Echo can't move 15 m in one frame: either the memory was reused for something else
+		// after the dash, or a soul split teleported it. The teleport always lands on one point.
 		if (!ps.empty() && mHaveLastPos)
 		{
 			Vec3 avg;
 			for (auto& p : ps) { avg = avg + p; }
 			avg = avg * (1.0f / ps.size());
-			if (FlatDistance(avg, mLastPos) > 15.0f) { ps.clear(); }
+			const bool teleported = FlatDistance(avg, Vec3{ ArenaOutline::TELEPORT_X, 0, ArenaOutline::TELEPORT_Z }) < 6.0f;
+			if (FlatDistance(avg, mLastPos) > 15.0f)
+			{
+				if (teleported)
+				{
+					APIDefs->Log(LOGL_INFO, ADDON_NAME, "Soul split: followed the Echo to the teleport point.");
+					mHaveSmooth = false;
+					mFit.clear();
+					mSamples.clear();
+				}
+				else { ps.clear(); }
+			}
 		}
 		if (ps.empty())
 		{

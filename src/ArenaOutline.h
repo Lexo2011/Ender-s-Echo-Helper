@@ -17,6 +17,21 @@ namespace ArenaOutline
 	constexpr float SPAWN_X = 439.48f;
 	constexpr float SPAWN_Z = 33.91f;
 
+	/// Where every soul split teleports the Echo (86 of 86 teleports in the logs, every 80 s from
+	/// ~212 s after the start). It usually keeps dashing straight away from there.
+	constexpr float TELEPORT_X = 437.6f;
+	constexpr float TELEPORT_Z = 16.2f;
+
+	/// True if a dash at aPos heading aDir came out of (aX, aZ): the point lies behind it, close to
+	/// its line, and not further back than aMaxBack metres.
+	inline bool CameFrom(const Vec3& aPos, const Vec3& aDir, float aX, float aZ, float aMaxBack)
+	{
+		const Vec3 back{ aX - aPos.x, 0, aZ - aPos.z };
+		const float along = back.x * aDir.x + back.z * aDir.z;   // negative: the point is behind
+		const float sx = back.x - aDir.x * along, sz = back.z - aDir.z * along;
+		return along <= 2.0f && along >= -aMaxBack && std::sqrt(sx * sx + sz * sz) <= 3.0f;
+	}
+
 	/// Height of the (flat) arena floor in MumbleLink metres: players' and the Echo's median height
 	/// in the logs. Players float up to ~206 m doing greens; the Echo stays at 157.9-159.7 m.
 	constexpr float FLOOR_Y = 157.86f;
